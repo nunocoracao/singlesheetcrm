@@ -1,8 +1,15 @@
+"""SingleSheet CRM API - Main application entry point."""
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 import os
 
-app = FastAPI(title="SingleSheet CRM API", version="1.0.0")
+from routes import router as contacts_router
+
+app = FastAPI(
+    title="SingleSheet CRM API",
+    version="1.0.0",
+    description="A simple single-sheet CRM API for managing sales contacts",
+)
 
 # CORS configuration
 origins = os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
@@ -14,12 +21,22 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Include routes
+app.include_router(contacts_router)
+
 
 @app.get("/")
 def root():
-    return {"message": "SingleSheet CRM API", "status": "running"}
+    """Root endpoint with API information."""
+    return {
+        "message": "SingleSheet CRM API",
+        "status": "running",
+        "docs": "/docs",
+        "version": "1.0.0",
+    }
 
 
 @app.get("/health")
 def health_check():
+    """Health check endpoint."""
     return {"status": "healthy"}

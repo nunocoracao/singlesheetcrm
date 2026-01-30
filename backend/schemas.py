@@ -147,3 +147,35 @@ class CSVImportResult(BaseModel):
     skipped: int
     errors: int
     results: List[CSVImportRowResult]
+
+
+# Bulk operation schemas
+class BulkDeleteRequest(BaseModel):
+    """Schema for bulk delete request."""
+    ids: List[int] = Field(..., min_length=1, description="List of contact IDs to delete")
+
+
+class BulkDeleteResult(BaseModel):
+    """Schema for bulk delete result."""
+    total_requested: int
+    deleted: int
+    not_found: int
+    errors: int
+    details: List[dict]
+
+
+class BulkUpdateRequest(BaseModel):
+    """Schema for bulk update request."""
+    ids: List[int] = Field(..., min_length=1, description="List of contact IDs to update")
+    status: Optional[ContactStatus] = None
+    owner: Optional[str] = Field(None, max_length=100)
+    last_interaction: Optional[date] = None
+
+
+class BulkUpdateResult(BaseModel):
+    """Schema for bulk update result."""
+    total_requested: int
+    updated: int
+    not_found: int
+    errors: int
+    details: List[dict]

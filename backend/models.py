@@ -23,7 +23,7 @@ class Contact(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     status = Column(
-        Enum(ContactStatus, name="contact_status", create_type=False),
+        Enum(ContactStatus, name="contact_status", create_type=False, values_callable=lambda obj: [e.value for e in obj]),
         default=ContactStatus.LEAD
     )
     owner = Column(String(100))

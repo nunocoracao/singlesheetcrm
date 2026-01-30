@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import './CRMSpreadsheet.css';
 import ContactForm from './ContactForm';
+import CSVImportModal from './CSVImportModal';
 
 const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000';
 
@@ -96,6 +97,7 @@ function CRMSpreadsheet() {
   const statusDropdownRef = useRef(null);
   const [showForm, setShowForm] = useState(false);
   const [editingContact, setEditingContact] = useState(null);
+  const [showImportModal, setShowImportModal] = useState(false);
 
   // Extract unique owners from contacts for filter dropdown
   const uniqueOwners = useMemo(() => {
@@ -417,6 +419,31 @@ function CRMSpreadsheet() {
     setEditingContact(null);
   };
 
+  const handleExportAll = () => {
+    // Export all contacts
+    window.location.href = `${API_URL}/api/contacts/export/csv`;
+  };
+
+  const handleExportFiltered = () => {
+    // Export with current filters
+    const params = new URLSearchParams();
+    if (statusFilters.length === 1) {
+      params.set('status', statusFilters[0]);
+    }
+    if (ownerFilter) {
+      params.set('owner', ownerFilter);
+    }
+    if (search) {
+      params.set('search', search);
+    }
+    const queryString = params.toString();
+    window.location.href = `${API_URL}/api/contacts/export/csv${queryString ? '?' + queryString : ''}`;
+  };
+
+  const handleImportComplete = () => {
+    fetchContacts();
+  };
+
   const renderCell = (contact, column) => {
     const value = contact[column.key];
     const isEditing = editingCell?.contactId === contact.id && editingCell?.columnKey === column.key;
@@ -513,6 +540,21 @@ function CRMSpreadsheet() {
             value={search}
             onChange={handleSearchChange}
           />
+          <button className="import-btn" onClick={() => setShowImportModal(true)}>
+            Import CSV
+          </button>
+          <div className="export-dropdown">
+            <button className="export-btn">
+              Export CSV
+              <span className="dropdown-arrow">▼</span>
+            </button>
+            <div className="export-menu">
+              <button onClick={handleExportAll}>Export All Contacts</button>
+              {hasActiveFilters && (
+                <button onClick={handleExportFiltered}>Export Filtered ({total})</button>
+              )}
+            </div>
+          </div>
           <button className="add-contact-btn" onClick={handleAddContact}>
             + Add Contact
           </button>
@@ -697,6 +739,13 @@ function CRMSpreadsheet() {
           contact={editingContact}
           onClose={handleCloseForm}
           onSave={handleSaveContact}
+        />
+      )}
+
+      {showImportModal && (
+        <CSVImportModal
+          onClose={() => setShowImportModal(false)}
+          onImportComplete={handleImportComplete}
         />
       )}
     </div>

@@ -103,3 +103,47 @@ class DuplicateErrorResponse(BaseModel):
     detail: str
     duplicate_type: str  # 'blocking' or 'warning'
     potential_duplicates: List[PotentialDuplicate]
+
+
+# CSV Import/Export schemas
+class CSVColumnMapping(BaseModel):
+    """Schema for mapping CSV column to CRM field."""
+    csv_column: str
+    crm_field: Optional[str] = None  # None means skip this column
+
+
+class CSVImportPreview(BaseModel):
+    """Schema for CSV import preview response."""
+    headers: List[str]
+    suggested_mapping: dict  # csv_column -> crm_field
+    preview_rows: List[dict]  # First few rows as dicts
+    total_rows: int
+
+
+class CSVImportRequest(BaseModel):
+    """Schema for CSV import request with mappings."""
+    column_mapping: dict  # csv_column -> crm_field
+    duplicate_action: str = Field(
+        default="skip",
+        description="How to handle duplicates: 'skip', 'update', or 'create'"
+    )
+    data: List[dict]  # The CSV data as list of dicts (using CSV column names)
+
+
+class CSVImportRowResult(BaseModel):
+    """Schema for single row import result."""
+    row_number: int
+    status: str  # 'added', 'updated', 'skipped', 'error'
+    email: Optional[str] = None
+    message: Optional[str] = None
+    contact_id: Optional[int] = None
+
+
+class CSVImportResult(BaseModel):
+    """Schema for CSV import summary."""
+    total_rows: int
+    added: int
+    updated: int
+    skipped: int
+    errors: int
+    results: List[CSVImportRowResult]

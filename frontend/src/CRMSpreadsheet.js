@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import './CRMSpreadsheet.css';
 import ContactForm from './ContactForm';
 
@@ -30,16 +30,58 @@ const COLUMNS = [
   { key: 'sales_navigator_company', label: 'Sales Navigator Company', width: 150, editable: true, type: 'link' }
 ];
 
+// Helper to parse URL params into filter state
+const parseURLParams = () => {
+  const params = new URLSearchParams(window.location.search);
+  return {
+    search: params.get('search') || '',
+    statusFilters: params.get('status') ? params.get('status').split(',') : [],
+    ownerFilter: params.get('owner') || '',
+    dateFrom: params.get('dateFrom') || '',
+    dateTo: params.get('dateTo') || '',
+    sortBy: params.get('sortBy') || 'updated_at',
+    sortOrder: params.get('sortOrder') || 'desc',
+    page: parseInt(params.get('page')) || 1
+  };
+};
+
+// Helper to update URL with current filters
+const updateURLParams = (filters) => {
+  const params = new URLSearchParams();
+  if (filters.search) params.set('search', filters.search);
+  if (filters.statusFilters.length > 0) params.set('status', filters.statusFilters.join(','));
+  if (filters.ownerFilter) params.set('owner', filters.ownerFilter);
+  if (filters.dateFrom) params.set('dateFrom', filters.dateFrom);
+  if (filters.dateTo) params.set('dateTo', filters.dateTo);
+  if (filters.sortBy !== 'updated_at') params.set('sortBy', filters.sortBy);
+  if (filters.sortOrder !== 'desc') params.set('sortOrder', filters.sortOrder);
+  if (filters.page > 1) params.set('page', filters.page.toString());
+
+  const newURL = params.toString()
+    ? `${window.location.pathname}?${params.toString()}`
+    : window.location.pathname;
+  window.history.replaceState({}, '', newURL);
+};
+
 function CRMSpreadsheet() {
+  // Initialize state from URL params
+  const initialParams = parseURLParams();
+
   const [contacts, setContacts] = useState([]);
+  const [allContacts, setAllContacts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [sortBy, setSortBy] = useState('updated_at');
-  const [sortOrder, setSortOrder] = useState('desc');
-  const [page, setPage] = useState(1);
+  const [sortBy, setSortBy] = useState(initialParams.sortBy);
+  const [sortOrder, setSortOrder] = useState(initialParams.sortOrder);
+  const [page, setPage] = useState(initialParams.page);
   const [total, setTotal] = useState(0);
   const [pageSize] = useState(50);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialParams.search);
+  const [statusFilters, setStatusFilters] = useState(initialParams.statusFilters);
+  const [ownerFilter, setOwnerFilter] = useState(initialParams.ownerFilter);
+  const [dateFrom, setDateFrom] = useState(initialParams.dateFrom);
+  const [dateTo, setDateTo] = useState(initialParams.dateTo);
+  const [showStatusDropdown, setShowStatusDropdown] = useState(false);
   const [editingCell, setEditingCell] = useState(null);
   const [editValue, setEditValue] = useState('');
   const [columnWidths, setColumnWidths] = useState(() => {
@@ -51,36 +93,136 @@ function CRMSpreadsheet() {
   });
   const resizingRef = useRef(null);
   const inputRef = useRef(null);
+  const statusDropdownRef = useRef(null);
   const [showForm, setShowForm] = useState(false);
   const [editingContact, setEditingContact] = useState(null);
+
+  // Extract unique owners from contacts for filter dropdown
+  const uniqueOwners = useMemo(() => {
+    const owners = new Set();
+    allContacts.forEach(c => {
+      if (c.owner) owners.add(c.owner);
+    });
+    return Array.from(owners).sort();
+  }, [allContacts]);
+
+  // Check if any filters are active
+  const hasActiveFilters = useMemo(() => {
+    return search || statusFilters.length > 0 || ownerFilter || dateFrom || dateTo;
+  }, [search, statusFilters, ownerFilter, dateFrom, dateTo]);
+
+  // Update URL whenever filters change
+  useEffect(() => {
+    updateURLParams({
+      search,
+      statusFilters,
+      ownerFilter,
+      dateFrom,
+      dateTo,
+      sortBy,
+      sortOrder,
+      page
+    });
+  }, [search, statusFilters, ownerFilter, dateFrom, dateTo, sortBy, sortOrder, page]);
+
+  // Close status dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (statusDropdownRef.current && !statusDropdownRef.current.contains(event.target)) {
+        setShowStatusDropdown(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const fetchContacts = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
+      // Fetch all contacts for client-side filtering
       const params = new URLSearchParams({
-        page: page.toString(),
-        page_size: pageSize.toString(),
+        page: '1',
+        page_size: '10000',
         sort_by: sortBy,
         sort_order: sortOrder
       });
-      if (search) {
-        params.append('search', search);
-      }
 
       const response = await fetch(`${API_URL}/api/contacts?${params}`);
       if (!response.ok) {
         throw new Error('Failed to fetch contacts');
       }
       const data = await response.json();
-      setContacts(data.contacts);
-      setTotal(data.total);
+      setAllContacts(data.contacts);
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, sortBy, sortOrder, search]);
+  }, [sortBy, sortOrder]);
+
+  // Apply filters client-side for real-time filtering
+  const filteredContacts = useMemo(() => {
+    let result = [...allContacts];
+
+    // Global search filter
+    if (search) {
+      const searchLower = search.toLowerCase();
+      result = result.filter(contact => {
+        return COLUMNS.some(col => {
+          const value = contact[col.key];
+          if (value) {
+            return value.toString().toLowerCase().includes(searchLower);
+          }
+          return false;
+        });
+      });
+    }
+
+    // Status filter (multi-select)
+    if (statusFilters.length > 0) {
+      result = result.filter(contact => statusFilters.includes(contact.status));
+    }
+
+    // Owner filter
+    if (ownerFilter) {
+      result = result.filter(contact => contact.owner === ownerFilter);
+    }
+
+    // Date range filter for Last Interaction
+    if (dateFrom) {
+      result = result.filter(contact => {
+        if (!contact.last_interaction) return false;
+        return contact.last_interaction >= dateFrom;
+      });
+    }
+    if (dateTo) {
+      result = result.filter(contact => {
+        if (!contact.last_interaction) return false;
+        return contact.last_interaction <= dateTo;
+      });
+    }
+
+    return result;
+  }, [allContacts, search, statusFilters, ownerFilter, dateFrom, dateTo]);
+
+  // Paginate filtered results
+  const paginatedContacts = useMemo(() => {
+    const start = (page - 1) * pageSize;
+    const end = start + pageSize;
+    return filteredContacts.slice(start, end);
+  }, [filteredContacts, page, pageSize]);
+
+  // Update total and contacts whenever filtered results change
+  useEffect(() => {
+    setTotal(filteredContacts.length);
+    setContacts(paginatedContacts);
+  }, [filteredContacts, paginatedContacts]);
+
+  // Reset page when filters change
+  useEffect(() => {
+    setPage(1);
+  }, [search, statusFilters, ownerFilter, dateFrom, dateTo]);
 
   useEffect(() => {
     fetchContacts();
@@ -215,6 +357,36 @@ function CRMSpreadsheet() {
 
   const handleSearchChange = (e) => {
     setSearch(e.target.value);
+  };
+
+  const handleStatusFilterChange = (status) => {
+    setStatusFilters(prev => {
+      if (prev.includes(status)) {
+        return prev.filter(s => s !== status);
+      } else {
+        return [...prev, status];
+      }
+    });
+  };
+
+  const handleOwnerFilterChange = (e) => {
+    setOwnerFilter(e.target.value);
+  };
+
+  const handleDateFromChange = (e) => {
+    setDateFrom(e.target.value);
+  };
+
+  const handleDateToChange = (e) => {
+    setDateTo(e.target.value);
+  };
+
+  const clearAllFilters = () => {
+    setSearch('');
+    setStatusFilters([]);
+    setOwnerFilter('');
+    setDateFrom('');
+    setDateTo('');
     setPage(1);
   };
 
@@ -337,13 +509,91 @@ function CRMSpreadsheet() {
           <input
             type="text"
             className="crm-search"
-            placeholder="Search contacts..."
+            placeholder="Search all fields..."
             value={search}
             onChange={handleSearchChange}
           />
           <button className="add-contact-btn" onClick={handleAddContact}>
             + Add Contact
           </button>
+        </div>
+      </div>
+
+      <div className="filter-bar">
+        <div className="filter-group">
+          <label>Status:</label>
+          <div className="status-filter-dropdown" ref={statusDropdownRef}>
+            <button
+              className={`filter-dropdown-btn ${statusFilters.length > 0 ? 'active' : ''}`}
+              onClick={() => setShowStatusDropdown(!showStatusDropdown)}
+            >
+              {statusFilters.length === 0
+                ? 'All Statuses'
+                : statusFilters.length === 1
+                  ? statusFilters[0]
+                  : `${statusFilters.length} selected`}
+              <span className="dropdown-arrow">{showStatusDropdown ? '▲' : '▼'}</span>
+            </button>
+            {showStatusDropdown && (
+              <div className="status-dropdown-menu">
+                {STATUS_OPTIONS.map(status => (
+                  <label key={status} className="status-option">
+                    <input
+                      type="checkbox"
+                      checked={statusFilters.includes(status)}
+                      onChange={() => handleStatusFilterChange(status)}
+                    />
+                    <span className={`status-label ${status.replace(/\s+/g, '-')}`}>{status}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="filter-group">
+          <label>Owner:</label>
+          <select
+            className="owner-filter-select"
+            value={ownerFilter}
+            onChange={handleOwnerFilterChange}
+          >
+            <option value="">All Owners</option>
+            {uniqueOwners.map(owner => (
+              <option key={owner} value={owner}>{owner}</option>
+            ))}
+          </select>
+        </div>
+
+        <div className="filter-group">
+          <label>Last Interaction:</label>
+          <div className="date-range-filter">
+            <input
+              type="date"
+              className="date-filter-input"
+              value={dateFrom}
+              onChange={handleDateFromChange}
+              placeholder="From"
+            />
+            <span className="date-separator">to</span>
+            <input
+              type="date"
+              className="date-filter-input"
+              value={dateTo}
+              onChange={handleDateToChange}
+              placeholder="To"
+            />
+          </div>
+        </div>
+
+        {hasActiveFilters && (
+          <button className="clear-filters-btn" onClick={clearAllFilters}>
+            Clear All Filters
+          </button>
+        )}
+
+        <div className="filter-results-count">
+          {total} {total === 1 ? 'contact' : 'contacts'} {hasActiveFilters && 'found'}
         </div>
       </div>
 

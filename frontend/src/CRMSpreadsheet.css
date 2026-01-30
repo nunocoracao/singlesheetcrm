@@ -40,6 +40,28 @@
   box-shadow: 0 0 0 2px rgba(0, 102, 204, 0.1);
 }
 
+/* Add Contact Button */
+.add-contact-btn {
+  padding: 8px 16px;
+  background: #0066cc;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s;
+  white-space: nowrap;
+}
+
+.add-contact-btn:hover {
+  background: #0052a3;
+}
+
+.add-contact-btn:active {
+  transform: scale(0.98);
+}
+
 /* Spreadsheet table container */
 .spreadsheet-container {
   flex: 1;
@@ -115,6 +137,37 @@
 
 .resize-handle:hover {
   background: #0066cc;
+}
+
+/* Actions column */
+.actions-header {
+  cursor: default !important;
+}
+
+.actions-cell {
+  text-align: center;
+  padding: 4px !important;
+}
+
+.edit-btn {
+  width: 28px;
+  height: 28px;
+  border: 1px solid #ddd;
+  background: #fff;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 14px;
+  color: #666;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+}
+
+.edit-btn:hover {
+  background: #0066cc;
+  border-color: #0066cc;
+  color: #fff;
 }
 
 /* Row styles */

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import './CRMSpreadsheet.css';
+import ContactForm from './ContactForm';
 
 const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000';
 
@@ -50,6 +51,8 @@ function CRMSpreadsheet() {
   });
   const resizingRef = useRef(null);
   const inputRef = useRef(null);
+  const [showForm, setShowForm] = useState(false);
+  const [editingContact, setEditingContact] = useState(null);
 
   const fetchContacts = useCallback(async () => {
     setLoading(true);
@@ -215,6 +218,33 @@ function CRMSpreadsheet() {
     setPage(1);
   };
 
+  const handleAddContact = () => {
+    setEditingContact(null);
+    setShowForm(true);
+  };
+
+  const handleEditContact = (contact) => {
+    setEditingContact(contact);
+    setShowForm(true);
+  };
+
+  const handleCloseForm = () => {
+    setShowForm(false);
+    setEditingContact(null);
+  };
+
+  const handleSaveContact = (savedContact) => {
+    if (editingContact) {
+      setContacts(contacts.map(c =>
+        c.id === savedContact.id ? savedContact : c
+      ));
+    } else {
+      fetchContacts();
+    }
+    setShowForm(false);
+    setEditingContact(null);
+  };
+
   const renderCell = (contact, column) => {
     const value = contact[column.key];
     const isEditing = editingCell?.contactId === contact.id && editingCell?.columnKey === column.key;
@@ -311,6 +341,9 @@ function CRMSpreadsheet() {
             value={search}
             onChange={handleSearchChange}
           />
+          <button className="add-contact-btn" onClick={handleAddContact}>
+            + Add Contact
+          </button>
         </div>
       </div>
 
@@ -318,6 +351,11 @@ function CRMSpreadsheet() {
         <table className="spreadsheet-table">
           <thead>
             <tr>
+              <th style={{ width: 60 }} className="actions-header">
+                <div className="th-content">
+                  <span>Edit</span>
+                </div>
+              </th>
               {COLUMNS.map(column => (
                 <th
                   key={column.key}
@@ -343,7 +381,7 @@ function CRMSpreadsheet() {
           <tbody>
             {contacts.length === 0 ? (
               <tr>
-                <td colSpan={COLUMNS.length}>
+                <td colSpan={COLUMNS.length + 1}>
                   <div className="empty-state">
                     <span>No contacts found</span>
                     <span>Add your first contact to get started</span>
@@ -353,6 +391,15 @@ function CRMSpreadsheet() {
             ) : (
               contacts.map(contact => (
                 <tr key={contact.id}>
+                  <td className="actions-cell">
+                    <button
+                      className="edit-btn"
+                      onClick={() => handleEditContact(contact)}
+                      title="Edit contact"
+                    >
+                      ✎
+                    </button>
+                  </td>
                   {COLUMNS.map(column => (
                     <td
                       key={column.key}
@@ -393,6 +440,14 @@ function CRMSpreadsheet() {
             </button>
           </div>
         </div>
+      )}
+
+      {showForm && (
+        <ContactForm
+          contact={editingContact}
+          onClose={handleCloseForm}
+          onSave={handleSaveContact}
+        />
       )}
     </div>
   );

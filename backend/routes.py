@@ -22,6 +22,10 @@ from schemas import (
     CSVImportRequest,
     CSVImportResult,
     CSVImportRowResult,
+    BulkDeleteRequest,
+    BulkDeleteResult,
+    BulkUpdateRequest,
+    BulkUpdateResult,
 )
 from duplicate_detection import check_for_duplicates, check_exact_email_match
 
@@ -735,4 +739,127 @@ def import_contacts_csv(
         skipped=skipped,
         errors=errors,
         results=results
+    )
+
+
+# Bulk operation endpoints
+@router.post("/bulk/delete", response_model=BulkDeleteResult)
+def bulk_delete_contacts(
+    request: BulkDeleteRequest,
+    db: Session = Depends(get_db),
+):
+    """
+    Delete multiple contacts by IDs.
+
+    Returns a summary of the operation with per-contact status.
+    """
+    details = []
+    deleted = 0
+    not_found = 0
+    errors = 0
+
+    for contact_id in request.ids:
+        try:
+            contact = db.query(Contact).filter(Contact.id == contact_id).first()
+            if not contact:
+                details.append({
+                    "id": contact_id,
+                    "status": "not_found",
+                    "message": "Contact not found"
+                })
+                not_found += 1
+            else:
+                db.delete(contact)
+                db.commit()
+                details.append({
+                    "id": contact_id,
+                    "status": "deleted",
+                    "message": "Contact deleted"
+                })
+                deleted += 1
+        except Exception as e:
+            db.rollback()
+            details.append({
+                "id": contact_id,
+                "status": "error",
+                "message": str(e)
+            })
+            errors += 1
+
+    return BulkDeleteResult(
+        total_requested=len(request.ids),
+        deleted=deleted,
+        not_found=not_found,
+        errors=errors,
+        details=details
+    )
+
+
+@router.post("/bulk/update", response_model=BulkUpdateResult)
+def bulk_update_contacts(
+    request: BulkUpdateRequest,
+    db: Session = Depends(get_db),
+):
+    """
+    Update multiple contacts with the same values.
+
+    Only provided fields will be updated on all contacts.
+    Supports updating: status, owner, last_interaction.
+    """
+    details = []
+    updated = 0
+    not_found = 0
+    errors = 0
+
+    # Get the fields to update (only non-None values)
+    update_fields = {}
+    if request.status is not None:
+        update_fields['status'] = request.status
+    if request.owner is not None:
+        update_fields['owner'] = request.owner
+    if request.last_interaction is not None:
+        update_fields['last_interaction'] = request.last_interaction
+
+    if not update_fields:
+        raise HTTPException(
+            status_code=400,
+            detail="At least one field (status, owner, or last_interaction) must be provided"
+        )
+
+    for contact_id in request.ids:
+        try:
+            contact = db.query(Contact).filter(Contact.id == contact_id).first()
+            if not contact:
+                details.append({
+                    "id": contact_id,
+                    "status": "not_found",
+                    "message": "Contact not found"
+                })
+                not_found += 1
+            else:
+                for field, value in update_fields.items():
+                    setattr(contact, field, value)
+                db.commit()
+                db.refresh(contact)
+                details.append({
+                    "id": contact_id,
+                    "status": "updated",
+                    "message": f"Updated: {', '.join(update_fields.keys())}"
+                })
+                updated += 1
+        except Exception as e:
+            db.rollback()
+            details.append({
+                "id": contact_id,
+                "status": "error",
+                "message": str(e)
+            })
+            errors += 1
+
+    return BulkUpdateResult(
+        total_requested=len(request.ids),
+        updated=updated,
+        not_found=not_found,
+        errors=errors,
+        details=details
     )

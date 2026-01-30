@@ -417,6 +417,38 @@
   background: #0066cc;
 }
 
+/* Checkbox column */
+.checkbox-header {
+  cursor: default !important;
+  text-align: center;
+}
+
+.checkbox-header input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+
+.checkbox-cell {
+  text-align: center;
+  padding: 4px !important;
+}
+
+.checkbox-cell input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+
+/* Selected row styles */
+.selected-row {
+  background: #e3f2fd !important;
+}
+
+.selected-row:hover {
+  background: #bbdefb !important;
+}
+
 /* Actions column */
 .actions-header {
   cursor: default !important;

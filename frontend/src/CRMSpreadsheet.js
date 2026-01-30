@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import './CRMSpreadsheet.css';
 import ContactForm from './ContactForm';
 import CSVImportModal from './CSVImportModal';
+import BulkActionToolbar from './BulkActionToolbar';
 
 const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000';
 
@@ -98,6 +99,10 @@ function CRMSpreadsheet() {
   const [showForm, setShowForm] = useState(false);
   const [editingContact, setEditingContact] = useState(null);
   const [showImportModal, setShowImportModal] = useState(false);
+
+  // Selection state for bulk operations
+  const [selectedContacts, setSelectedContacts] = useState(new Set());
+  const [lastSelectedIndex, setLastSelectedIndex] = useState(null);
 
   // Extract unique owners from contacts for filter dropdown
   const uniqueOwners = useMemo(() => {
@@ -444,6 +449,144 @@ function CRMSpreadsheet() {
     fetchContacts();
   };
 
+  // Selection handlers for bulk operations
+  const handleSelectContact = (contactId, index, event) => {
+    const newSelected = new Set(selectedContacts);
+
+    if (event.shiftKey && lastSelectedIndex !== null) {
+      // Shift+click: select range
+      const start = Math.min(lastSelectedIndex, index);
+      const end = Math.max(lastSelectedIndex, index);
+      const currentPageContacts = contacts;
+
+      for (let i = start; i <= end; i++) {
+        if (currentPageContacts[i]) {
+          newSelected.add(currentPageContacts[i].id);
+        }
+      }
+    } else {
+      // Normal click: toggle selection
+      if (newSelected.has(contactId)) {
+        newSelected.delete(contactId);
+      } else {
+        newSelected.add(contactId);
+      }
+      setLastSelectedIndex(index);
+    }
+
+    setSelectedContacts(newSelected);
+  };
+
+  const handleSelectAll = () => {
+    if (selectedContacts.size === filteredContacts.length) {
+      // Deselect all
+      setSelectedContacts(new Set());
+    } else {
+      // Select all filtered contacts
+      const allIds = new Set(filteredContacts.map(c => c.id));
+      setSelectedContacts(allIds);
+    }
+    setLastSelectedIndex(null);
+  };
+
+  const handleClearSelection = () => {
+    setSelectedContacts(new Set());
+    setLastSelectedIndex(null);
+  };
+
+  // Bulk operation handlers
+  const handleBulkDelete = async () => {
+    const ids = Array.from(selectedContacts);
+    try {
+      const response = await fetch(`${API_URL}/api/contacts/bulk/delete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids })
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to delete contacts');
+      }
+
+      const result = await response.json();
+      handleClearSelection();
+      fetchContacts();
+      return result;
+    } catch (err) {
+      console.error('Error deleting contacts:', err);
+      throw err;
+    }
+  };
+
+  const handleBulkUpdateStatus = async (status) => {
+    const ids = Array.from(selectedContacts);
+    try {
+      const response = await fetch(`${API_URL}/api/contacts/bulk/update`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids, status })
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to update contacts');
+      }
+
+      const result = await response.json();
+      handleClearSelection();
+      fetchContacts();
+      return result;
+    } catch (err) {
+      console.error('Error updating contacts:', err);
+      throw err;
+    }
+  };
+
+  const handleBulkUpdateOwner = async (owner) => {
+    const ids = Array.from(selectedContacts);
+    try {
+      const response = await fetch(`${API_URL}/api/contacts/bulk/update`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids, owner })
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to update contacts');
+      }
+
+      const result = await response.json();
+      handleClearSelection();
+      fetchContacts();
+      return result;
+    } catch (err) {
+      console.error('Error updating contacts:', err);
+      throw err;
+    }
+  };
+
+  const handleBulkUpdateDate = async (date) => {
+    const ids = Array.from(selectedContacts);
+    try {
+      const response = await fetch(`${API_URL}/api/contacts/bulk/update`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids, last_interaction: date })
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to update contacts');
+      }
+
+      const result = await response.json();
+      handleClearSelection();
+      fetchContacts();
+      return result;
+    } catch (err) {
+      console.error('Error updating contacts:', err);
+      throw err;
+    }
+  };
+
   const renderCell = (contact, column) => {
     const value = contact[column.key];
     const isEditing = editingCell?.contactId === contact.id && editingCell?.columnKey === column.key;
@@ -639,10 +782,32 @@ function CRMSpreadsheet() {
         </div>
       </div>
 
+      {selectedContacts.size > 0 && (
+        <BulkActionToolbar
+          selectedCount={selectedContacts.size}
+          totalCount={filteredContacts.length}
+          onClearSelection={handleClearSelection}
+          onBulkDelete={handleBulkDelete}
+          onBulkUpdateStatus={handleBulkUpdateStatus}
+          onBulkUpdateOwner={handleBulkUpdateOwner}
+          onBulkUpdateDate={handleBulkUpdateDate}
+          statusOptions={STATUS_OPTIONS}
+          ownerOptions={uniqueOwners}
+        />
+      )}
+
       <div className="spreadsheet-container">
         <table className="spreadsheet-table">
           <thead>
             <tr>
+              <th style={{ width: 40 }} className="checkbox-header">
+                <input
+                  type="checkbox"
+                  checked={filteredContacts.length > 0 && selectedContacts.size === filteredContacts.length}
+                  onChange={handleSelectAll}
+                  title={selectedContacts.size === filteredContacts.length ? 'Deselect all' : 'Select all'}
+                />
+              </th>
               <th style={{ width: 60 }} className="actions-header">
                 <div className="th-content">
                   <span>Edit</span>
@@ -673,7 +838,7 @@ function CRMSpreadsheet() {
           <tbody>
             {contacts.length === 0 ? (
               <tr>
-                <td colSpan={COLUMNS.length + 1}>
+                <td colSpan={COLUMNS.length + 2}>
                   <div className="empty-state">
                     <span>No contacts found</span>
                     <span>Add your first contact to get started</span>
@@ -681,8 +846,16 @@ function CRMSpreadsheet() {
                 </td>
               </tr>
             ) : (
-              contacts.map(contact => (
-                <tr key={contact.id}>
+              contacts.map((contact, index) => (
+                <tr key={contact.id} className={selectedContacts.has(contact.id) ? 'selected-row' : ''}>
+                  <td className="checkbox-cell">
+                    <input
+                      type="checkbox"
+                      checked={selectedContacts.has(contact.id)}
+                      onChange={(e) => handleSelectContact(contact.id, index, e)}
+                      onClick={(e) => e.stopPropagation()}
+                    />
+                  </td>
                   <td className="actions-cell">
                     <button
                       className="edit-btn"

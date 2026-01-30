@@ -12,8 +12,10 @@ from schemas import (
     ContactResponse,
     ContactListResponse,
     DuplicateCheckResponse,
+    PotentialDuplicate,
     ContactStatus,
 )
+from duplicate_detection import check_for_duplicates
 
 router = APIRouter(prefix="/api/contacts", tags=["contacts"])
 
@@ -88,67 +90,73 @@ def check_duplicate(
     email: Optional[str] = Query(None, description="Email to check"),
     company: Optional[str] = Query(None, description="Company to check"),
     primary_contact: Optional[str] = Query(None, description="Contact name to check"),
+    linkedin: Optional[str] = Query(None, description="LinkedIn URL to check"),
     exclude_id: Optional[int] = Query(None, description="Contact ID to exclude from check"),
+    fuzzy_threshold: float = Query(0.7, ge=0.0, le=1.0, description="Minimum similarity score for fuzzy matches"),
     db: Session = Depends(get_db),
 ):
     """
     Check if a contact might be a duplicate.
 
     Returns potential matches based on:
-    - Exact email match (highest confidence)
-    - Same company + similar name (medium confidence)
-    - Same company (lower confidence)
+    - Exact email match (blocks creation)
+    - Exact LinkedIn URL match (blocks creation)
+    - Similar company + contact name using fuzzy matching (warning with similarity scores)
+
+    The response includes:
+    - is_duplicate: True if any potential matches found
+    - has_blocking_match: True if exact email or LinkedIn match found (should prevent creation)
+    - potential_matches: List of matches with similarity scores and match types
 
     Use exclude_id when editing an existing contact to exclude itself from results.
     """
-    if not email and not company and not primary_contact:
+    if not email and not company and not primary_contact and not linkedin:
         raise HTTPException(
             status_code=400,
-            detail="At least one of email, company, or primary_contact must be provided"
+            detail="At least one of email, company, primary_contact, or linkedin must be provided"
         )
 
-    potential_matches: List[Contact] = []
-    match_reason = None
+    # Use empty string for email if not provided (email check will be skipped)
+    check_email = email or ""
 
-    query = db.query(Contact)
-    if exclude_id:
-        query = query.filter(Contact.id != exclude_id)
+    duplicates = check_for_duplicates(
+        db=db,
+        email=check_email,
+        company=company,
+        primary_contact=primary_contact,
+        linkedin=linkedin,
+        exclude_id=exclude_id,
+        fuzzy_threshold=fuzzy_threshold
+    )
 
-    # Check for exact email match (highest priority)
-    if email:
-        email_match = query.filter(
-            func.lower(Contact.email) == func.lower(email)
-        ).first()
-        if email_match:
-            return DuplicateCheckResponse(
-                is_duplicate=True,
-                potential_matches=[email_match],
-                match_reason="Exact email match found"
-            )
+    # Convert to response format
+    potential_matches = [
+        PotentialDuplicate(
+            contact=ContactResponse.model_validate(dup.contact),
+            match_type=dup.match_type,
+            similarity_score=dup.similarity_score,
+            reason=dup.reason,
+            should_block=dup.should_block
+        )
+        for dup in duplicates
+    ]
 
-    # Check for company + name match
-    if company and primary_contact:
-        company_name_matches = query.filter(
-            Contact.company.ilike(f"%{company}%"),
-            Contact.primary_contact.ilike(f"%{primary_contact}%")
-        ).limit(5).all()
-        if company_name_matches:
-            potential_matches.extend(company_name_matches)
-            match_reason = "Same company and similar contact name"
+    has_blocking = any(dup.should_block for dup in duplicates)
 
-    # Check for company-only match if we haven't found anything yet
-    if not potential_matches and company:
-        company_matches = query.filter(
-            Contact.company.ilike(f"%{company}%")
-        ).limit(5).all()
-        if company_matches:
-            potential_matches.extend(company_matches)
-            match_reason = "Same company"
+    # Build match reason summary
+    if not duplicates:
+        match_reason = None
+    elif has_blocking:
+        blocking_reasons = [d.reason for d in duplicates if d.should_block]
+        match_reason = "Blocking: " + "; ".join(blocking_reasons)
+    else:
+        match_reason = "Potential matches found with similar company/contact name"
 
     return DuplicateCheckResponse(
-        is_duplicate=len(potential_matches) > 0,
+        is_duplicate=len(duplicates) > 0,
+        has_blocking_match=has_blocking,
         potential_matches=potential_matches,
-        match_reason=match_reason if potential_matches else None
+        match_reason=match_reason
     )
 
 
@@ -168,21 +176,71 @@ def get_contact(contact_id: int, db: Session = Depends(get_db)):
 @router.post("", response_model=ContactResponse, status_code=201)
 def create_contact(contact_data: ContactCreate, db: Session = Depends(get_db)):
     """
-    Create a new contact.
+    Create a new contact with smart duplicate detection.
 
-    Email must be unique. Returns 409 if email already exists.
+    Duplicate detection behavior:
+    - Exact email match: Returns 409 Conflict (blocked, cannot override)
+    - Exact LinkedIn match: Returns 409 Conflict (blocked, cannot override)
+    - Similar company + name (fuzzy match): Returns 409 with warning and potential duplicates
+      - Can be overridden by setting force_create=true in the request
+
+    The response for duplicate detection includes:
+    - detail: Description of the duplicate issue
+    - duplicate_type: 'blocking' (cannot override) or 'warning' (can force create)
+    - potential_duplicates: List of matching contacts with similarity scores
     """
-    # Check for existing email
-    existing = db.query(Contact).filter(
-        func.lower(Contact.email) == func.lower(contact_data.email)
-    ).first()
-    if existing:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Contact with email '{contact_data.email}' already exists"
-        )
+    # Check for duplicates
+    duplicates = check_for_duplicates(
+        db=db,
+        email=contact_data.email,
+        company=contact_data.company,
+        primary_contact=contact_data.primary_contact,
+        linkedin=contact_data.linkedin,
+        fuzzy_threshold=0.7
+    )
 
-    contact = Contact(**contact_data.model_dump())
+    if duplicates:
+        has_blocking = any(dup.should_block for dup in duplicates)
+
+        # Convert to response format
+        potential_duplicates = [
+            {
+                "contact": ContactResponse.model_validate(dup.contact).model_dump(mode='json'),
+                "match_type": dup.match_type,
+                "similarity_score": dup.similarity_score,
+                "reason": dup.reason,
+                "should_block": dup.should_block
+            }
+            for dup in duplicates
+        ]
+
+        if has_blocking:
+            # Exact email or LinkedIn match - cannot be overridden
+            blocking_reasons = [d.reason for d in duplicates if d.should_block]
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "Cannot create contact: exact duplicate found",
+                    "duplicate_type": "blocking",
+                    "reasons": blocking_reasons,
+                    "potential_duplicates": potential_duplicates
+                }
+            )
+
+        # Fuzzy matches only - can be overridden with force_create
+        if not contact_data.force_create:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "Potential duplicates found. Set force_create=true to proceed.",
+                    "duplicate_type": "warning",
+                    "potential_duplicates": potential_duplicates
+                }
+            )
+
+    # Create the contact (exclude force_create from model)
+    contact_dict = contact_data.model_dump(exclude={'force_create'})
+    contact = Contact(**contact_dict)
     db.add(contact)
     db.commit()
     db.refresh(contact)
@@ -200,7 +258,7 @@ def update_contact(
 
     Only provided fields will be updated.
     Returns 404 if contact not found.
-    Returns 409 if email change would create a duplicate.
+    Returns 409 if email or LinkedIn change would create a duplicate.
     """
     contact = db.query(Contact).filter(Contact.id == contact_id).first()
     if not contact:
@@ -211,14 +269,25 @@ def update_contact(
     # Check for email uniqueness if email is being changed
     if "email" in update_data and update_data["email"]:
         if update_data["email"].lower() != contact.email.lower():
-            existing = db.query(Contact).filter(
-                func.lower(Contact.email) == func.lower(update_data["email"]),
-                Contact.id != contact_id
-            ).first()
+            from duplicate_detection import check_exact_email_match
+            existing = check_exact_email_match(db, update_data["email"], exclude_id=contact_id)
             if existing:
                 raise HTTPException(
                     status_code=409,
                     detail=f"Contact with email '{update_data['email']}' already exists"
+                )
+
+    # Check for LinkedIn uniqueness if LinkedIn is being changed
+    if "linkedin" in update_data and update_data["linkedin"]:
+        from duplicate_detection import check_exact_linkedin_match, normalize_linkedin_url
+        current_normalized = normalize_linkedin_url(contact.linkedin)
+        new_normalized = normalize_linkedin_url(update_data["linkedin"])
+        if new_normalized and new_normalized != current_normalized:
+            existing = check_exact_linkedin_match(db, update_data["linkedin"], exclude_id=contact_id)
+            if existing:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Contact with LinkedIn URL '{update_data['linkedin']}' already exists"
                 )
 
     for field, value in update_data.items():

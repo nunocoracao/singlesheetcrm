@@ -35,7 +35,10 @@ class ContactBase(BaseModel):
 
 class ContactCreate(ContactBase):
     """Schema for creating a contact."""
-    pass
+    force_create: bool = Field(
+        default=False,
+        description="Set to true to create despite fuzzy match warnings (will not bypass exact email/LinkedIn blocks)"
+    )
 
 
 class ContactUpdate(BaseModel):
@@ -73,13 +76,30 @@ class ContactListResponse(BaseModel):
     page_size: int
 
 
+class PotentialDuplicate(BaseModel):
+    """Schema for a potential duplicate contact with match details."""
+    contact: ContactResponse
+    match_type: str  # 'exact_email', 'exact_linkedin', 'fuzzy_name_company'
+    similarity_score: float  # 0.0 to 1.0
+    reason: str
+    should_block: bool  # True for exact matches (block), False for fuzzy (warn)
+
+
 class DuplicateCheckResponse(BaseModel):
     """Schema for duplicate check response."""
     is_duplicate: bool
-    potential_matches: List[ContactResponse]
+    has_blocking_match: bool  # True if any exact match found (should prevent creation)
+    potential_matches: List[PotentialDuplicate]
     match_reason: Optional[str] = None
 
 
 class ErrorResponse(BaseModel):
     """Schema for error responses."""
     detail: str
+
+
+class DuplicateErrorResponse(BaseModel):
+    """Schema for error response when duplicates are detected."""
+    detail: str
+    duplicate_type: str  # 'blocking' or 'warning'
+    potential_duplicates: List[PotentialDuplicate]
